@@ -12,32 +12,32 @@ CATS = json.loads((ROOT / "categories.json").read_text(encoding="utf8"))
 UA = "SettleAwards/1.0 (https://github.com/alex-sousa/settle-awards/issues)"
 
 def query(cat, year):
-    ref = ("BIND(wd:" + cat[2] + " AS ?award)" if len(cat)>2 else
-           "<https://en.wikipedia.org/wiki/" + cat[1] + "> schema:about ?award .")
+    award="wd:"+cat[2] if len(cat)>2 else "?award"
+    lookup="" if len(cat)>2 else "<https://en.wikipedia.org/wiki/"+cat[1]+"> schema:about ?award ."
+    def branch(prop,win):
+        return "{ "+lookup+" ?s ps:"+prop+" "+award+" . ?recipient p:"+prop+" ?s . BIND("+str(win)+" AS ?win) }"
     return """
 SELECT DISTINCT ?id ?year ?win ?title WHERE {
- %s
- { { ?s ps:P166 ?award . ?recipient p:P166 ?s . BIND(1 AS ?win) }
- UNION { ?s ps:P1411 ?award . ?recipient p:P1411 ?s . BIND(0 AS ?win) } }
+ hint:Query hint:optimizer "None" .
+ { %s UNION %s }
+ OPTIONAL { ?s pq:P585 ?date }
+ OPTIONAL { ?s pq:P805 ?event . ?event wdt:P585 ?ceremony }
+ BIND(YEAR(COALESCE(?ceremony,?date)) AS ?year)
+ FILTER(?year >= %d && ?year <= %d)
  OPTIONAL { ?s pq:P1686 ?work }
  BIND(COALESCE(?work,?recipient) AS ?film)
  ?film wdt:P4947 ?id .
- OPTIONAL { ?s pq:P585 ?date }
- OPTIONAL { ?s pq:P805/wdt:P585 ?ceremony }
- BIND(YEAR(COALESCE(?ceremony,?date)) AS ?year)
- FILTER(?year >= %d && ?year <= %d)
- OPTIONAL { ?film rdfs:label ?br FILTER(LANG(?br)="pt-br") }
- OPTIONAL { ?film rdfs:label ?pt FILTER(LANG(?pt)="pt") }
- OPTIONAL { ?film rdfs:label ?en FILTER(LANG(?en)="en") }
- BIND(COALESCE(?br,?pt,?en) AS ?title)
- FILTER(BOUND(?title))
-} LIMIT 1000""" % (ref, year-9, year)
+ SERVICE wikibase:label {
+   bd:serviceParam wikibase:language "pt-br,pt,en" .
+   ?film rdfs:label ?title .
+ }
+} LIMIT 1000""" % (branch("P166",1),branch("P1411",0),year-9,year)
 
 def fetch(cat,year):
     url="https://query.wikidata.org/sparql?"+urllib.parse.urlencode(
         {"format":"json","query":query(cat,year)})
     req=urllib.request.Request(url,headers={"User-Agent":UA,"Accept":"application/sparql-results+json"})
-    with urllib.request.urlopen(req,timeout=55) as res:
+    with urllib.request.urlopen(req,timeout=15) as res:
         return json.load(res)["results"]["bindings"]
 
 def parse(index,year,records):
@@ -90,13 +90,14 @@ def main():
         try:
             result=list(parse(i,now.year,fetch(cat,now.year)))
         except (OSError,ValueError,KeyError,TypeError) as exc:
-            print(cat[0],type(exc).__name__)
+            print(cat[0],type(exc).__name__,getattr(exc,"code",""),flush=True)
             if getattr(exc,"code",0) in (403,429):
                 missed.extend(range(i,len(CATS)))
                 break
             result=[]
         if not result:
             missed.append(i)
+        print(cat[0],len(result),flush=True)
         fresh.extend(result)
     publish(ROOT,now,fresh,missed)
 
