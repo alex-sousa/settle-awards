@@ -1,0 +1,34 @@
+name: Settle Awards
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 9 * * 1'
+  push:
+    branches: [main]
+    paths:
+      - 'collect.py'
+      - 'categories.json'
+      - '.github/workflows/awards.yml'
+permissions:
+  contents: write
+concurrency:
+  group: settle-awards
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - run: python3 -m unittest -v
+      - run: python3 collect.py
+      - name: Publish public JSON
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- index.json films.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Atualizar catálogo semanal de cinema"
+          git push origin HEAD:main
